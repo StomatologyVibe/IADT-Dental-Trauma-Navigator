@@ -1,0 +1,576 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>ToothSOS Pro V2 - IADT Dental Trauma Navigator</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        patient: { bg: '#f0fdf4', primary: '#15803d', text: '#14532d' },
+                        doctor: { bg: '#0f172a', primary: '#1e40af', text: '#f1f5f9' }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        * { -webkit-tap-highlight-color: transparent; }
+        body { font-family: system-ui, -apple-system, sans-serif; }
+        .card-grid { display: flex; flex-direction: column; gap: 8px; }
+        .trauma-card { display: flex; align-items: center; background: white; border-radius: 12px; cursor: pointer; transition: all 0.15s ease; box-shadow: 0 2px 8px rgba(0,0,0,0.08); padding: 6px; gap: 8px; }
+        .trauma-card:active { transform: scale(0.98); }
+        .doctor-mode .trauma-card { background: #1e293b; box-shadow: 0 2px 8px rgba(0,0,0,0.3); }
+        .trauma-card img { width: 120px; height: 90px; object-fit: contain; flex-shrink: 0; background: #f0f0f0; border-radius: 8px; }
+        .trauma-card .card-text { padding: 4px 8px; flex: 1; }
+        .trauma-card .card-text .name { font-size: 14px; font-weight: 700; }
+        .trauma-card .card-text .sub { font-size: 11px; opacity: 70%; margin-top: 1px; }
+        .btn-pill { transition: all 0.15s ease; }
+        .btn-pill:active { transform: scale(0.97); }
+        .action-card { animation: slideUp 0.2s ease-out; }
+        @keyframes slideUp { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: translateY(0); } }
+        .radio-card { transition: all 0.15s ease; cursor: pointer; }
+        .radio-card:hover { transform: scale(1.01); }
+    </style>
+</head>
+<body id="app-body" class="bg-patient-bg min-h-screen text-patient-text transition-colors duration-300">
+    <div class="max-w-xl mx-auto px-4 py-5 pb-28">
+        <header class="text-center mb-5">
+            <div class="flex items-center justify-center gap-2 mb-1">
+                <span class="text-3xl">🦷</span>
+                <h1 class="text-xl font-bold tracking-tight">ToothSOS Pro <span class="text-xs font-normal opacity-60">V2.0</span></h1>
+            </div>
+            <p class="text-xs opacity-60">IADT Dental Trauma Full-Scenario Navigator</p>
+        </header>
+
+        <div id="role-switch" class="flex items-center justify-center mb-6 gap-3 bg-white/60 backdrop-blur rounded-2xl p-1.5 shadow-sm">
+            <button id="btn-patient" onclick="setRole('patient')" class="flex-1 py-2.5 px-4 rounded-xl text-sm font-semibold transition-all duration-300 bg-patient-primary text-white shadow-md">
+                👤 I am a Patient / Family Member
+            </button>
+            <button id="btn-doctor" onclick="setRole('doctor')" class="flex-1 py-2.5 px-4 rounded-xl text-sm font-semibold transition-all duration-300 text-slate-500 hover:bg-slate-100">
+                🩺 I am a Treating Clinician
+            </button>
+        </div>
+
+        <div id="card-grid" class="card-grid mb-6"></div>
+
+        <div id="detail-panel" class="hidden">
+            <div class="flex items-center justify-between mb-4">
+                <div class="flex items-center gap-2">
+                    <button onclick="showHome()" class="text-sm opacity-50 hover:opacity-100 transition">← Back</button>
+                    <h2 id="detail-title" class="text-base font-semibold"></h2>
+                </div>
+            </div>
+            <div id="questions-area" class="hidden mb-6"></div>
+            <div id="patient-cards" class="space-y-3"></div>
+            <div id="doctor-cards" class="space-y-3"></div>
+        </div>
+    </div>
+
+    <footer class="fixed bottom-0 left-0 right-0 bg-white/80 backdrop-blur border-t border-black/5 py-3 text-center">
+        <p class="text-xs text-slate-400">⚠️ This is a purely academic Vibe Coding prototype. Not for clinical decision-making.</p>
+    </footer>
+
+    <script>
+    const CATEGORIES = [
+        { key: 'avulsion', name: 'Tooth Avulsion', icon: '💨', img: 'avulsion.jpeg' },
+        { key: 'luxation', name: 'Luxation Injury', icon: '🔀', img: 'luxation.jpeg' },
+        { key: 'intrusion', name: 'Intrusion Injury', icon: '↘️', img: 'intrusion.jpeg' },
+        { key: 'loosening', name: 'Loosening Injury', icon: '📳', img: 'loosening.jpeg' },
+        { key: 'fracture', name: 'Fracture Injury', icon: '💥', img: 'fracture.jpeg' },
+        { key: 'soft', name: 'Soft Tissue Injury', icon: '🩹', img: 'soft.jpeg' },
+        { key: 'bone', name: 'Bone & Alveolar Injury', icon: '🦴', img: 'bone.jpeg' }
+    ];
+
+    const SUB_TYPES = {
+        avulsion: [{ key: 'avulsion', name: 'Complete Avulsion', icon: '💨' }],
+        luxation: [{ key: 'extrusive', name: 'Extrusive Luxation', icon: '↗️' }, { key: 'lateral', name: 'Lateral Luxation', icon: '↔️' }],
+        intrusion: [{ key: 'intrusion', name: 'Intrusion', icon: '↘️' }],
+        loosening: [{ key: 'concussion', name: 'Concussion', icon: '〰️' }, { key: 'subluxation', name: 'Subluxation', icon: '🔄' }],
+        fracture: [
+            { key: 'fracture_enamel', name: 'Enamel Fracture Only', icon: '◇' },
+            { key: 'fracture_edent', name: 'Enamel-Dentin Fracture', icon: '◆' },
+            { key: 'fracture_pulp_young', name: 'Pulp Exposure (Immature Tooth)', icon: '🔺' },
+            { key: 'fracture_pulp_mature', name: 'Pulp Exposure (Mature Tooth)', icon: '🔻' },
+            { key: 'fracture_root', name: 'Root Fracture', icon: '📍' }
+        ],
+        soft: [
+            { key: 'soft_laceration', name: 'Laceration (with/without foreign body)', icon: '🩹' },
+            { key: 'soft_open', name: 'Open Soft Tissue Wound', icon: '🩸' },
+            { key: 'soft_severe', name: 'Severe Contaminated Injury', icon: '⚠️' }
+        ],
+        bone: [
+            { key: 'bone_alveolar', name: 'Alveolar Bone Fracture', icon: '🦴' },
+            { key: 'bone_socket', name: 'Alveolar Socket Wall Fracture', icon: '🕳️' }
+        ]
+    };
+
+    const QUESTIONS = {
+        avulsion: [
+            { id: 'rootStatus', q: 'Root Apex Development', opts: [{ label: 'Closed Apex (Mature Tooth)', val: 'closed' }, { label: 'Open Apex (Immature Tooth)', val: 'unclosed' }] },
+            { id: 'dryTime', q: 'Dry Time Outside Mouth', opts: [{ label: '< 15 minutes', val: '15min' }, { label: '15-60 minutes', val: '60min' }, { label: '> 60 minutes', val: 'over60min' }] },
+            { id: 'storage', q: 'Storage Medium', opts: [{ label: 'Physiological Medium (Milk/HBSS/Saliva/Saline)', val: 'physiological' }, { label: 'Non-Physiological (Air/Tap Water)', val: 'nonphysiological' }] }
+        ],
+        extrusive: [{ id: 'rootStatus', q: 'Root Apex Development', opts: [{ label: 'Closed Apex (Mature Tooth)', val: 'closed' }, { label: 'Open Apex (Immature Tooth)', val: 'unclosed' }] }],
+        lateral: [{ id: 'rootStatus', q: 'Root Apex Development', opts: [{ label: 'Closed Apex (Mature Tooth)', val: 'closed' }, { label: 'Open Apex (Immature Tooth)', val: 'unclosed' }] }],
+        intrusion: [
+            { id: 'rootStatus', q: 'Root Apex Development', opts: [{ label: 'Open Apex (Immature Tooth)', val: 'unclosed' }, { label: 'Closed Apex (Mature Tooth)', val: 'closed' }] },
+            { id: 'depth', q: 'Intrusion Depth', opts: [{ label: '< 3 mm', val: 'shallow' }, { label: '3-7 mm', val: 'medium' }, { label: '> 7 mm', val: 'deep' }] }
+        ],
+        concussion: [], subluxation: [],
+        fracture_enamel: [], fracture_edent: [],
+        fracture_pulp_young: [], fracture_pulp_mature: [],
+        fracture_root: [
+            { id: 'location', q: 'Fracture Location', opts: [{ label: 'Apical or Middle 1/3', val: 'amic' }, { label: 'Cervical 1/3', val: 'cervical' }] },
+            { id: 'displacement', q: 'Displacement', opts: [{ label: 'No Displacement', val: 'no' }, { label: 'With Displacement', val: 'yes' }] }
+        ],
+        soft_laceration: [], soft_open: [], soft_severe: [], bone_alveolar: [], bone_socket: []
+    };
+
+    const DOCTOR_DECISIONS = {
+        avulsion_closed_15min: {
+            immediate: 'Tooth already repositioned at scene: do not extract. Irrigate wound with saline or chlorhexidine; verify position clinically and radiographically. Reposition any malpositioned segments under local anesthesia without epinephrine. Suture gingival tears.',
+            splint: 'Flexible splint for 2 weeks',
+            endodontic: 'Root canal treatment to begin within 2 weeks post-replantation (calcium hydroxide dressing recommended)',
+            medication: null
+        },
+        avulsion_closed_60min_physiological: {
+            immediate: 'Rinse root surface with saline to remove visible debris. Administer local anesthesia without vasoconstrictor. Irrigate socket with sterile saline and remove blood clot. Gently reposition tooth with slight pressure - never force. Verify position clinically and radiographically.',
+            splint: 'Flexible splint for 2 weeks; 4 weeks if associated alveolar or jaw fracture',
+            endodontic: 'Root canal treatment within 2 weeks post-replantation',
+            medication: null
+        },
+        avulsion_closed_60min_nonphysiological: {
+            immediate: 'Clean root surface loosely with saline gauze. Administer anesthesia. Irrigate socket and remove clot. Gently reposition. Prognosis is poor (ankylosis expected) but maintains alveolar bone contour for future restoration.',
+            splint: 'Flexible splint for 2 weeks; 4 weeks if associated fracture',
+            endodontic: 'Root canal treatment within 2 weeks post-replantation',
+            medication: null
+        },
+        avulsion_closed_over60min: {
+            immediate: 'Clean root surface with saline gauze. Administer anesthesia. Irrigate socket and remove clot. Gently reposition. Poor prognosis expected (ankylosis), but preserves alveolar contour.',
+            splint: 'Flexible splint for 2 weeks; 4 weeks if fracture present',
+            endodontic: 'Root canal treatment within 2 weeks',
+            medication: null
+        },
+        avulsion_unclosed_15min: {
+            immediate: 'If already repositioned at scene, leave in place. Irrigate wound and verify position. Reposition if needed under local anesthesia. Suture gingival tears.',
+            splint: 'Flexible splint for 2 weeks (extend for short-rooted immature teeth)',
+            endodontic: 'NO routine prophylactic root canal treatment! Monitor closely. If clear signs of pulp necrosis or infection-related resorption appear, immediately perform apexification, revascularization, or root canal treatment.',
+            medication: null
+        },
+        avulsion_unclosed_60min_physiological: {
+            immediate: 'Gently shake in storage medium and rinse root with saline. Administer anesthesia. Irrigate socket. Gently reposition. Verify position.',
+            splint: 'Flexible splint for 2 weeks; may extend for short roots',
+            endodontic: 'Prioritize observation for possible pulp revascularization. Monitor for infection-related external resorption. If necrosis confirmed, apexification/revascularization/root canal required.',
+            medication: null
+        },
+        avulsion_unclosed_60min_nonphysiological: {
+            immediate: 'Rinse root with saline. Administer anesthesia. Irrigate socket. Reposition. Expected ankylosis. May require later decoronation or autotransplantation.',
+            splint: 'Flexible splint for 2 weeks; 4 weeks if fracture',
+            endodontic: 'Very low revascularization potential. High risk of rapidly progressive infection-related resorption. Monitor closely; intervene immediately if necrosis occurs. Later may need decoronation or transplant.',
+            medication: null
+        },
+        avulsion_unclosed_over60min: {
+            immediate: 'Rinse with saline. Administer anesthesia. Irrigate socket. Reposition. Ankylosis expected. May require later intervention.',
+            splint: '2 weeks; 4 weeks if fracture',
+            endodontic: 'Minimal revascularization potential. Monitor and intervene as needed. May require decoronation or transplant if ankylosis affects alveolar development.',
+            medication: null
+        },
+        extrusive_closed: {
+            immediate: 'Reposition tooth gently into socket under local anesthesia.',
+            splint: 'Flexible passive splint for 2 weeks; 4 additional weeks if alveolar bone defect or fracture present',
+            endodontic: 'Monitor pulp sensitivity. Root canal treatment typically needed (1-2 weeks post-trauma). Use calcium hydroxide dressing for 1 month.',
+            medication: null
+        },
+        extrusive_unclosed: {
+            immediate: 'Reposition tooth gently into socket under local anesthesia.',
+            splint: '2 weeks passive; 4 additional weeks if bone defect present',
+            endodontic: 'Prioritize observation for possible pulp healing. Only intervene if necrosis or infection occurs. Follow age-appropriate pulp therapy.',
+            medication: null
+        },
+        lateral_closed: {
+            immediate: 'Release locking by pushing apex downward, then reposition crown into socket. Local anesthesia required.',
+            splint: '4 weeks; additional if alveolar bone defect present',
+            endodontic: 'Pulp typically necrotic - early root canal treatment within 1-2 weeks. Use steroid-antibiotic or calcium hydroxide dressing to prevent inflammatory resorption.',
+            medication: null
+        },
+        lateral_unclosed: {
+            immediate: 'Release locking by pushing apex down, then reposition. Local anesthesia required.',
+            splint: '4 weeks; additional if bone defect present',
+            endodontic: 'Monitor for 2 weeks (pulp may revascularize). Only intervene if necrosis or resorption appears. Follow immature tooth protocols.',
+            medication: null
+        },
+        intrusion_unclosed_shallow: {
+            immediate: 'Allow natural re-eruption; if no movement in 4 weeks, start orthodontic extrusion.',
+            splint: 'No splint during observation period',
+            endodontic: 'Monitor for revascularization. Only treat if necrosis, infection, or resorption occurs.',
+            medication: null
+        },
+        intrusion_unclosed_medium: {
+            immediate: 'Allow natural re-eruption; if no movement in 4 weeks, start orthodontic extrusion.',
+            splint: 'No splint during observation',
+            endodontic: 'Monitor closely; intervene only if pathology develops',
+            medication: null
+        },
+        intrusion_unclosed_deep: {
+            immediate: 'Allow natural re-eruption; if no movement in 4 weeks, start orthodontic extrusion.',
+            splint: 'No splint during observation',
+            endodontic: 'Monitor; intervene only if pathology occurs',
+            medication: null
+        },
+        intrusion_closed_shallow: {
+            immediate: 'Allow natural re-eruption OR start orthodontic extrusion before ankylosis develops. If no movement in 8 weeks, surgical repositioning required.',
+            splint: '4 weeks if surgically repositioned',
+            endodontic: 'Pulp typically necrotic - root canal treatment within 2 weeks with steroid-antibiotic or calcium hydroxide dressing to prevent inflammatory resorption.',
+            medication: null
+        },
+        intrusion_closed_medium: {
+            immediate: 'Must intervene - surgical or orthodontic repositioning required.',
+            splint: '4 weeks after surgical repositioning',
+            endodontic: 'Root canal treatment within 2 weeks with steroid-antibiotic or calcium hydroxide dressing.',
+            medication: null
+        },
+        intrusion_closed_deep: {
+            immediate: 'Immediate surgical repositioning required.',
+            splint: '4 weeks post-surgical repositioning',
+            endodontic: 'Root canal treatment within 2 weeks with steroid-antibiotic or calcium hydroxide dressing.',
+            medication: null
+        },
+        concussion: {
+            immediate: 'No treatment needed but close monitoring of pulp for at least 1 year, preferably longer.',
+            splint: 'No splint (normal mobility)',
+            endodontic: 'Monitor only. Do NOT begin endodontic treatment based solely on negative sensitivity test - may be temporarily non-vital. Only treat if clear infection, necrosis, periapical pathology, or root development arrest in immature teeth.',
+            medication: null
+        },
+        subluxation: {
+            immediate: 'Usually no treatment required. Monitor pulp for at least 1 year.',
+            splint: 'No splint usually; flexible splint for 2 weeks only if excessive mobility or pain',
+            endodontic: 'Monitor only. Do NOT treat based on early negative sensitivity. Watch for progressive inflammatory resorption - if observed, immediate root canal treatment with steroid or antibiotic dressing.',
+            medication: null
+        },
+        fracture_enamel: {
+            immediate: 'If only enamel crack, etch and seal with resin to prevent staining. If fragment available, bond fragment. If not, smooth edges or restore with composite.',
+            splint: 'No splint unless associated luxation',
+            endodontic: 'No endodontic treatment needed',
+            medication: null
+        },
+        fracture_edent: {
+            immediate: 'If fragment available and intact, soak 20 min in water/saline to rehydrate then bond. If unavailable, cover exposed dentin with glass ionomer or bond/composite. If <0.5mm from pulp (pink, non-bleeding), place calcium hydroxide and glass ionomer base.',
+            splint: 'No splint unless associated luxation',
+            endodontic: 'Monitor only; treat only if pulp necrosis or infection develops',
+            medication: null
+        },
+        fracture_pulp_young: {
+            immediate: 'PRIORITY: Preserve pulp vitality for continued root development. Direct pulp capping or pulpotomy with non-setting calcium hydroxide or colorless silicate cement. Bond fragment if available after pulpal treatment.',
+            splint: 'No splint',
+            endodontic: 'Pulp preservation is priority. Monitor for root development. Only intervene if necrosis or infection causes arrest.',
+            medication: null
+        },
+        fracture_pulp_mature: {
+            immediate: 'Consider conservative treatment (partial pulpotomy); if tooth later needs post-core restoration, root canal treatment is typically indicated.',
+            splint: 'No splint',
+            endodontic: 'Depends on restorability. Monitor closely; if necrosis or periapical pathosis develops, root canal treatment required.',
+            medication: null
+        },
+        fracture_root_amic_no: {
+            immediate: 'Do not forcibly reposition. Do not remove coronal fragment. Observe.',
+            splint: 'No splint if stable; flexible splint 4 weeks if mobile',
+            endodontic: 'NO endodontic treatment in emergency phase. Monitor for at least 1 year. Pulp necrosis usually only in coronal fragment - treat only that portion if it occurs.',
+            medication: null
+        },
+        fracture_root_amic_yes: {
+            immediate: 'Gently reposition mobile coronal fragment. Verify position radiographically.',
+            splint: 'Flexible splint for 4 weeks',
+            endodontic: 'NO immediate endodontic treatment. Long-term monitoring. If necrosis occurs, treat only coronal portion.',
+            medication: null
+        },
+        fracture_root_cervical_no: {
+            immediate: 'Do not remove coronal fragment - cervical fractures may heal. Observe.',
+            splint: 'Flexible splint for 4 months required',
+            endodontic: 'Monitor. If coronal segment becomes necrotic, treat only that segment.',
+            medication: null
+        },
+        fracture_root_cervical_yes: {
+            immediate: 'Attempt to reposition coronal segment; if mature tooth with severe mobility, consider removal and future implant/bridge. If prognosis very poor, extraction may be indicated.',
+            splint: '4 months if repositioned; none if removed',
+            endodontic: 'If fragment removed, immediate root canal treatment and post-core; if retained and stabilized, treat necrosis in coronal segment only when it occurs.',
+            medication: null
+        },
+        soft_laceration: {
+            immediate: 'Thorough clinical examination first. If associated tooth fracture with missing fragment, X-ray lip/cheek/tongue to rule out embedded fragment. Remove foreign body, irrigate, suture gingival/oral mucosal lacerations. Young children should be treated by experienced pediatric dental trauma team.',
+            splint: null, endodontic: null,
+            medication: 'Instruct patient/family to clean area with soft brush or cotton swab. Use alcohol-free 0.12% chlorhexidine rinse twice daily for 1 week to prevent plaque and promote healing.'
+        },
+        soft_open: {
+            immediate: 'Assess contamination level. Perform proper soft tissue debridement and disinfection.',
+            splint: null, endodontic: null,
+            medication: '⚠️ TETANUS ASSESSMENT: Do not assume everyone is fully immunized. If wound is contaminated, physician must evaluate need for tetanus booster within 48 hours of injury.'
+        },
+        soft_severe: {
+            immediate: 'Proper debridement, disinfection, and surgical closure as needed. For heavily contaminated wounds, ensure adequate irrigation and drainage.',
+            splint: null, endodontic: null,
+            medication: '⚠️ ANTIBIOTIC ASSESSMENT: Antibiotics are not routinely prescribed for simple dental trauma. However, if significant soft tissue injury, contamination, or extensive surgical intervention is required, clinician must determine need based on injury specifics, patient health status, and systemic conditions. For children, consult pediatrician before prescribing systemic antibiotics.'
+        },
+        bone_alveolar: {
+            immediate: 'Manually reduce all displaced segments under local anesthesia. Suture any gingival lacerations.',
+            splint: 'Flexible passive splint for 4 weeks to stabilize fracture segments',
+            endodontic: '⚠️ NO ENDODONTIC TREATMENT IN EMERGENCY PHASE! Long-term monitoring of ALL teeth in fracture segment. Only treat if clear pulp necrosis or infection appears.',
+            medication: null
+        },
+        bone_socket: {
+            immediate: 'Release locking between tooth and socket wall. Locate apex position, push down gently to reposition into socket, thereby reducing compressed alveolar bone.',
+            splint: '4 weeks flexible splint due to alveolar wall fracture',
+            endodontic: 'Depends on apex development. Immature teeth: monitor for revascularization, treat only if necrosis/resorption occurs. Mature teeth: pulp typically necrotic, early root canal within 1-2 weeks with appropriate dressing.',
+            medication: null
+        }
+    };
+
+    const PATIENT_EMERGENCY = {
+        avulsion: {
+            title: '🦷 Complete Tooth Avulsion — Emergency Care',
+            cards: [
+                { color: 'bg-red-500', border: 'border-red-300', icon: '🔴', label: 'IMMEDIATE ACTION', content: 'Find the tooth. Pick it up by the CROWN (white part) only - do NOT touch the root!' },
+                { color: 'bg-amber-500', border: 'border-amber-300', icon: '⚡', label: 'CRITICAL PRESERVATION', content: 'Immediately place tooth in milk, saliva (spit in container), saline, or HBSS. NEVER let it dry out!' },
+                { color: 'bg-blue-500', border: 'border-blue-300', icon: '⏱️', label: 'TIME IS CRITICAL', content: 'You must reach a dental clinic within 30 minutes! The sooner, the better the chance of saving the tooth.' },
+                { color: 'bg-green-500', border: 'border-green-300', icon: '🏥', label: 'WHAT TO DO', content: 'Go immediately to a hospital with emergency dental services. Keep the tooth wet at all times during transport. Do NOT attempt to reinsert the tooth yourself!' }
+            ]
+        },
+        luxation: {
+            title: '🔀 Luxation Injury — Emergency Care',
+            cards: [
+                { color: 'bg-red-500', border: 'border-red-300', icon: '🔴', label: 'IMMEDIATE ACTION', content: 'Do NOT try to push the tooth back yourself! Keep it in its current position. Use clean gauze or tissue to apply gentle pressure for bleeding.' },
+                { color: 'bg-amber-500', border: 'border-amber-300', icon: '⚡', label: 'AVOID WORSENING', content: 'Do not eat for 2 hours after injury. Apply ice pack to lip/cheek (15 min at a time) to reduce swelling.' },
+                { color: 'bg-blue-500', border: 'border-blue-300', icon: '⏱️', label: 'TIME IS CRITICAL', content: 'See a dentist within 2 hours - the tooth will be gently repositioned under anesthesia. Delays reduce success rate.' },
+                { color: 'bg-green-500', border: 'border-green-300', icon: '🏥', label: 'WHAT TO DO', content: 'Go to emergency dental clinic immediately. Do not touch or bite on the tooth during transport!' }
+            ]
+        },
+        intrusion: {
+            title: '↘️ Intrusion Injury — Emergency Care',
+            cards: [
+                { color: 'bg-red-500', border: 'border-red-300', icon: '🔴', label: 'IMMEDIATE ACTION', content: 'Do NOT pull or try to remove the embedded tooth! Keep mouth gently closed, bite on clean gauze for bleeding.' },
+                { color: 'bg-amber-500', border: 'border-amber-300', icon: '⚡', label: 'COLD COMPRESS', content: 'Apply ice pack to lip/cheek immediately - 15 min sessions to reduce swelling and pain.' },
+                { color: 'bg-blue-500', border: 'border-blue-300', icon: '⏱️', label: 'TIME IS CRITICAL', content: 'See a dentist within 2 hours. The dentist will assess intrusion depth and determine treatment (observation or surgical repositioning).' },
+                { color: 'bg-green-500', border: 'border-green-300', icon: '🏥', label: 'WHAT TO DO', content: 'Go to emergency dental clinic immediately. Delays may cause tooth ankylosis (fuse to bone) - missing the best treatment window!' }
+            ]
+        },
+        loosening: {
+            title: '📳 Loosening Injury — Emergency Care',
+            cards: [
+                { color: 'bg-green-500', border: 'border-green-300', icon: '✅', label: 'STAY CALM', content: 'Concussion: tooth is stable, only mild tenderness. May not need emergency care, but see dentist within 24-48 hours.' },
+                { color: 'bg-amber-500', border: 'border-amber-300', icon: '⚠️', label: 'SUBLUXATION', content: 'Tooth is loose with bleeding gums but not displaced. Do not wiggle the tooth. Gently clean around it with soft toothbrush.' },
+                { color: 'bg-blue-500', border: 'border-blue-300', icon: '⏱️', label: 'WHEN TO SEEK CARE', content: 'Mild concussion can wait, but if pain or mobility is significant, see dentist within 2 weeks.' },
+                { color: 'bg-green-500', border: 'border-green-300', icon: '🔔', label: 'FOLLOW-UP', content: 'Pulp healing is unpredictable - long-term follow-up (at least 1 year) is essential even without symptoms.' }
+            ]
+        },
+        fracture: {
+            title: '💥 Fracture Injury — Emergency Care',
+            cards: [
+                { color: 'bg-red-500', border: 'border-red-300', icon: '🔴', label: 'SAVE FRAGMENT', content: 'Find the broken tooth fragment(s). Store in water or saline - do NOT let them dry out! Bring them to the dentist for possible reattachment.' },
+                { color: 'bg-amber-500', border: 'border-amber-300', icon: '⚡', label: 'PAIN RELIEF', content: 'Exposed dentin or pulp causes severe pain. You may take ibuprofen. Do NOT apply any medication directly to the tooth!' },
+                { color: 'bg-blue-500', border: 'border-blue-300', icon: '⏱️', label: 'SEEK CARE PROMPTLY', content: 'Exposed pulp is a dental emergency - see dentist within 2-4 hours. Shorter exposure time = higher success rate for pulp preservation.' },
+                { color: 'bg-green-500', border: 'border-green-300', icon: '🏥', label: 'WHAT TO DO', content: 'Go to emergency dental clinic. If fragments are intact and well-preserved, the dentist may attempt reattachment.' }
+            ]
+        },
+        soft: {
+            title: '🩹 Soft Tissue Injury — Emergency Care',
+            cards: [
+                { color: 'bg-red-500', border: 'border-red-300', icon: '🔴', label: 'STOP BLEEDING', content: 'Apply firm pressure with clean gauze for at least 10 minutes. Do not touch wound with bare hands.' },
+                { color: 'bg-amber-500', border: 'border-amber-300', icon: '⚡', label: 'CHECK FOR DEBRIS', content: 'If you had a tooth fracture or loss, tell the doctor so X-rays can check for embedded tooth fragments in soft tissues.' },
+                { color: 'bg-blue-500', border: 'border-blue-300', icon: '⏱️', label: 'TETANUS', content: 'If the wound is contaminated (dirt, glass, etc.), consult a doctor within 48 hours about whether you need a tetanus shot.' },
+                { color: 'bg-green-500', border: 'border-green-300', icon: '🧴', label: 'HOME CARE', content: 'Use antiseptic mouthwash twice daily for 1 week. Avoid vigorous rinsing or sucking the wound.' }
+            ]
+        },
+        bone: {
+            title: '🦴 Bone & Alveolar Injury — Emergency Care',
+            cards: [
+                { color: 'bg-red-500', border: 'border-red-300', icon: '🔴', label: 'DO NOT PRESS', content: 'If you suspect jaw or alveolar bone fracture, do NOT press on the face or try to realign teeth yourself. Go to the hospital immediately!' },
+                { color: 'bg-amber-500', border: 'border-amber-300', icon: '⚡', label: 'COLD & REST', content: 'Apply ice pack to reduce swelling. Do not press on the fractured area.' },
+                { color: 'bg-blue-500', border: 'border-blue-300', icon: '⏱️', label: 'TIME IS CRITICAL', content: 'Jaw fractures require immediate attention at a hospital with oral and maxillofacial surgery. May need surgical reduction and fixation.' },
+                { color: 'bg-green-500', border: 'border-green-300', icon: '🏥', label: 'WHAT TO DO', content: 'Go to hospital with oral surgery department. Do not delay! You may need surgery for proper alignment and fixation.' }
+            ]
+        }
+    };
+
+    let currentRole = 'patient';
+    let currentCat = null;
+    let currentSub = null;
+    let answers = {};
+    const IMG_BASE = './dental_images/';
+
+    function setRole(role) {
+        currentRole = role;
+        const body = document.getElementById('app-body');
+        if (role === 'patient') {
+            body.className = 'bg-patient-bg min-h-screen text-patient-text transition-colors duration-300';
+            document.getElementById('btn-patient').className = 'flex-1 py-2.5 px-4 rounded-xl text-sm font-semibold transition-all duration-300 bg-patient-primary text-white shadow-md';
+            document.getElementById('btn-doctor').className = 'flex-1 py-2.5 px-4 rounded-xl text-sm font-semibold transition-all duration-300 text-slate-500 hover:bg-slate-100';
+        } else {
+            body.className = 'bg-doctor-bg min-h-screen text-doctor-text transition-colors duration-300';
+            document.getElementById('btn-patient').className = 'flex-1 py-2.5 px-4 rounded-xl text-sm font-semibold transition-all duration-300 text-slate-400 hover:bg-slate-800';
+            document.getElementById('btn-doctor').className = 'flex-1 py-2.5 px-4 rounded-xl text-sm font-semibold transition-all duration-300 bg-doctor-primary text-white shadow-md';
+        }
+        if (currentCat) { showDetail(currentCat, currentSub); updateDoctorCards(); }
+        else renderGrid();
+    }
+
+    function renderGrid() {
+        const catNames = {
+            avulsion: 'Complete Avulsion',
+            luxation: 'Luxation (Extrusive/Lateral)',
+            intrusion: 'Intrusive Luxation',
+            loosening: 'Loosening (Concussion/Subluxation)',
+            fracture: 'Fracture (Crown/Root)',
+            soft: 'Soft Tissue Injury',
+            bone: 'Bone & Alveolar Injury'
+        };
+        document.getElementById('card-grid').innerHTML = CATEGORIES.map(cat => `
+            <div class="trauma-card" onclick="selectCat('${cat.key}')">
+                <img src="${IMG_BASE}${cat.img}" alt="${cat.name}" loading="lazy" onerror="this.style.display='none'">
+                <div class="card-text"><div class="name">${cat.icon} ${cat.name}</div><div class="sub">${catNames[cat.key]}</div></div>
+            </div>
+        `).join('');
+    }
+
+    function selectCat(catKey) {
+        currentCat = catKey;
+        const subs = SUB_TYPES[catKey];
+        if (subs.length === 1) {
+            selectSub(subs[0].key, catKey);
+        } else {
+            showSubSelection(catKey, subs);
+        }
+    }
+
+    function showSubSelection(catKey, subs) {
+        document.getElementById('detail-title').textContent = CATEGORIES.find(c => c.key === catKey).name;
+        document.getElementById('patient-cards').innerHTML = '';
+        document.getElementById('doctor-cards').innerHTML = '';
+        document.getElementById('questions-area').classList.add('hidden');
+        document.getElementById('questions-area').innerHTML = `
+            <div class="grid grid-cols-2 gap-2">
+                ${subs.map(sub => `<button class="bg-white border-2 border-slate-200 rounded-xl p-3 text-center text-sm font-medium text-slate-700 shadow-sm active:scale-95 transition-transform" onclick="selectSub('${sub.key}', '${catKey}')"><span class="text-lg mb-1 block">${sub.icon}</span><span>${sub.name}</span></button>`).join('')}
+            </div>
+        `;
+        document.getElementById('card-grid').classList.add('hidden');
+        document.getElementById('detail-panel').classList.remove('hidden');
+    }
+
+    function selectSub(subKey, catKey) {
+        currentCat = catKey;
+        showDetail(catKey, subKey);
+    }
+
+    function showDetail(catKey, subKey) {
+        currentCat = catKey;
+        currentSub = subKey;
+        answers = {};
+        document.getElementById('detail-title').textContent = CATEGORIES.find(c => c.key === catKey).name;
+        document.getElementById('card-grid').classList.add('hidden');
+        document.getElementById('detail-panel').classList.remove('hidden');
+        document.getElementById('patient-cards').innerHTML = '';
+        document.getElementById('doctor-cards').innerHTML = '';
+
+        if (currentRole === 'patient') {
+            document.getElementById('questions-area').classList.add('hidden');
+            renderPatientCards(catKey);
+        } else {
+            document.getElementById('questions-area').classList.remove('hidden');
+            renderQuestions(subKey);
+        }
+    }
+
+    function renderPatientCards(catKey) {
+        const data = PATIENT_EMERGENCY[catKey];
+        if (!data) return;
+        document.getElementById('patient-cards').innerHTML = `
+            <h3 class="text-sm font-bold mb-3 opacity-60">${data.title}</h3>
+            ${data.cards.map(card => `<div class="action-card ${card.color} text-white rounded-2xl p-4 border-l-4 ${card.border}"><h4 class="font-bold text-sm mb-1 flex items-center gap-2"><span class="text-base">${card.icon}</span> ${card.label}</h4><p class="text-sm opacity-90 leading-relaxed">${card.content}</p></div>`).join('')}
+        `;
+    }
+
+    function renderQuestions(subKey) {
+        const qs = QUESTIONS[subKey] || [];
+        const container = document.getElementById('questions-area');
+        if (qs.length === 0) {
+            container.innerHTML = '<p class="text-center text-sm opacity-50 py-4 mb-4">No additional assessment needed for this type</p>';
+        } else {
+            container.innerHTML = qs.map((q, i) => `
+                <div class="mb-5">
+                    <p class="text-sm font-bold mb-2 flex items-center gap-1.5"><span class="w-5 h-5 rounded-full bg-blue-500 text-white text-xs flex items-center justify-center">${i+1}</span>${q.q}</p>
+                    <div class="space-y-1.5">${q.opts.map(opt => `<div class="bg-white border-2 border-slate-200 rounded-xl p-3 text-sm cursor-pointer transition-all hover:border-blue-400" data-q="${q.id}" data-val="${opt.val}" onclick="selectOpt('${q.id}','${opt.val}')"><div class="flex items-center gap-2"><div class="w-4 h-4 rounded-full border-2 border-slate-300 flex items-center justify-center shrink-0"><div class="w-2 h-2 rounded-full bg-blue-500 opacity-0 transition"></div></div><span class="text-slate-700">${opt.label}</span></div></div>`).join('')}</div>
+                </div>
+            `).join('');
+        }
+        updateDoctorCards();
+    }
+
+    function selectOpt(qId, val) {
+        answers[qId] = val;
+        document.querySelectorAll(`[data-q="${qId}"]`).forEach(el => {
+            el.classList.remove('border-blue-500', 'bg-blue-50');
+            el.classList.add('border-slate-200');
+            el.querySelector('.bg-blue-500').classList.add('opacity-0');
+        });
+        const sel = document.querySelector(`[data-q="${qId}"][data-val="${val}"]`);
+        sel.classList.add('border-blue-500', 'bg-blue-50');
+        sel.classList.remove('border-slate-200');
+        sel.querySelector('.bg-blue-500').classList.remove('opacity-0');
+        updateDoctorCards();
+    }
+
+    function getDocKey(type, ans) {
+        if (type === 'avulsion') {
+            const root = ans.rootStatus, dry = ans.dryTime, st = ans.storage;
+            if (root === 'closed') {
+                if (dry === '15min') return 'avulsion_closed_15min';
+                if (dry === '60min' && st === 'physiological') return 'avulsion_closed_60min_physiological';
+                if (dry === '60min' && st === 'nonphysiological') return 'avulsion_closed_60min_nonphysiological';
+                if (dry === 'over60min') return 'avulsion_closed_over60min';
+            } else {
+                if (dry === '15min') return 'avulsion_unclosed_15min';
+                if (dry === '60min' && st === 'physiological') return 'avulsion_unclosed_60min_physiological';
+                if (dry === '60min' && st === 'nonphysiological') return 'avulsion_unclosed_60min_nonphysiological';
+                if (dry === 'over60min') return 'avulsion_unclosed_over60min';
+            }
+        }
+        if (type === 'extrusive') return 'extrusive_' + ans.rootStatus;
+        if (type === 'lateral') return 'lateral_' + ans.rootStatus;
+        if (type === 'intrusion') return 'intrusion_' + ans.rootStatus + '_' + ans.depth;
+        if (type === 'fracture_root') return 'fracture_root_' + ans.location + '_' + ans.displacement;
+        return type;
+    }
+
+    function updateDoctorCards() {
+        const qs = QUESTIONS[currentSub] || [];
+        const allDone = qs.length === 0 || qs.every(q => answers[q.id]);
+        const container = document.getElementById('doctor-cards');
+        if (!allDone) { container.innerHTML = '<p class="text-center text-sm opacity-40 py-4">Complete assessment above to receive management recommendations</p>'; return; }
+        const key = getDocKey(currentSub, answers);
+        const d = DOCTOR_DECISIONS[key];
+        if (!d) { container.innerHTML = ''; return; }
+        let html = '';
+        if (d.immediate) html += makeCard('🔴', 'Immediate Management', d.immediate, 'from-red-500', 'to-red-700', 'border-red-400');
+        if (d.splint) html += makeCard('🟡', 'Splinting Protocol', d.splint, 'from-amber-500', 'to-amber-700', 'border-yellow-400');
+        if (d.endodontic) html += makeCard('🔵', 'Pulp Intervention', d.endodontic, 'from-blue-500', 'to-blue-700', 'border-blue-400');
+        if (d.medication) html += makeCard('🟢', 'Medication / Home Care', d.medication, 'from-green-500', 'to-green-700', 'border-green-400');
+        container.innerHTML = html;
+    }
+
+    function makeCard(icon, title, content, from, to, border) {
+        return `<div class="action-card bg-gradient-to-br ${from} ${to} text-white rounded-2xl p-4 border-l-4 ${border}"><h4 class="font-bold text-sm mb-1 flex items-center gap-1.5"><span class="text-base">${icon}</span> ${title}</h4><p class="text-sm opacity-90 leading-relaxed">${content}</p></div>`;
+    }
+
+    function showHome() {
+        currentCat = null; currentSub = null; answers = {};
+        document.getElementById('card-grid').classList.remove('hidden');
+        document.getElementById('detail-panel').classList.add('hidden');
+        renderGrid();
+    }
+
+    renderGrid();
+    </script>
+</body>
+</html>
